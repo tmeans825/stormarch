@@ -151,19 +151,18 @@ public class ZephyrAct1BeatManager : sceneBeatManager
 
     protected override void loadBeats()
     {
-        if (beatMatrix.Length < BEAT_LINE_COUNT)
-            System.Array.Resize(ref beatMatrix, BEAT_LINE_COUNT);
+        ensureBeatLines(BEAT_LINE_COUNT);
 
-        // Skip-story dev override: treat the intro as already played.
+        // Skip-story dev override: treat the intro as played and the Owen rescue as done.
         if (shouldSkipBeats())
+        {
             beatMatrix[INTRO_LINE] = 1;
+            beatMatrix[OWEN_LINE] = 2;
+        }
 
         // This manager is DontDestroyOnLoad, so scene refs can be dead if we're loading another scene.
         if (beatMatrix[INTRO_LINE] >= 1 && sentinel != null && !sentinel.isDead) // a killed Sentinel stays dead
             sentinel.gameObject.SetActive(true); // paces from its own Start; no cinematic here
-
-        if (shouldSkipBeats())
-            beatMatrix[OWEN_LINE] = 2;
 
         restoreOwenRescue();
     }
@@ -215,24 +214,14 @@ public class ZephyrAct1BeatManager : sceneBeatManager
         PlayerController.instance.freezeChar(true);
         playerFrozen = true;
 
-        sentinelIntroCinematic.OnCinematicTargetReached.AddListener(onCinematicTargetReached);
         sentinelIntroCinematic.Play();
-        introRoutine = StartCoroutine(introTimeoutRoutine());
+        introRoutine = StartCoroutine(spawnAndRunSentinel());
     }
 
-    private void onCinematicTargetReached(int targetIndex)
-    {
-        if (!introRunning || revealStarted || targetIndex != revealTargetIndex)
-            return;
-
-        revealStarted = true;
-        StartCoroutine(revealAndRunSentinel());
-    }
-
-    private IEnumerator revealAndRunSentinel()
+    private IEnumerator spawnAndRunSentinel()
     {
         sentinel.gameObject.SetActive(true);
-        yield return null; // Enemy.Start() snaps pacers to paceTargets[0]; it has run by now
+        yield return null; // Enemy.Start() snaps pacers to paceTargets[0]; let it finish before repositioning
 
         if (!introRunning)
             yield break;
@@ -244,6 +233,25 @@ public class ZephyrAct1BeatManager : sceneBeatManager
             body.position = spawn;
 
         sentinel.moveOneShot(sentinel.paceTargets[0], sentinelRunSpeedModifier, onSentinelArrived);
+
+        // Safety net: never leave the player frozen. A normal arrival ends the intro, and endIntro() stops this routine.
+        yield return new WaitForSecondsRealtime(introTimeout);
+        introRoutine = null;
+
+        if (!introRunning)
+            yield break;
+
+        Debug.LogWarning("ZephyrAct1BeatManager: Sentinel intro timed out; forcing it to end.", this);
+        sentinel.resumePacing(0); // also cancels a scripted run that never arrived
+        sentinelArrived = true;
+
+        if (sentinelIntroCinematic != null && sentinelIntroCinematic.IsPlaying)
+            sentinelIntroCinematic.Stop(); // its finished event routes back through tryFinishIntro
+        else
+        {
+            cinematicDone = true;
+            tryFinishIntro();
+        }
     }
 
     private void onSentinelArrived()
@@ -251,8 +259,7 @@ public class ZephyrAct1BeatManager : sceneBeatManager
         if (!introRunning)
             return;
 
-        sentinel.resumePacing(0);
-        sentinelArrived = true;
+        sentinelArrived = true; // moveOneShot already handed the Sentinel back to its pace route
         tryFinishIntro();
     }
 
@@ -271,34 +278,6 @@ public class ZephyrAct1BeatManager : sceneBeatManager
     {
         if (sentinelArrived && cinematicDone)
             finishIntro();
-    }
-
-    private IEnumerator introTimeoutRoutine()
-    {
-        yield return new WaitForSecondsRealtime(introTimeout); // real time: still fires if timeScale is paused
-        introRoutine = null;
-
-        if (!introRunning)
-            yield break;
-
-        Debug.LogWarning("ZephyrAct1BeatManager: Sentinel intro timed out; forcing it to end.", this);
-
-        if (sentinel != null)
-        {
-            if (!revealStarted)
-                sentinel.gameObject.SetActive(true); // never revealed: just let it start patrolling from its own Start
-            else
-                sentinel.resumePacing(0); // also cancels a scripted run that never arrived
-        }
-        sentinelArrived = true;
-
-        if (sentinelIntroCinematic != null && sentinelIntroCinematic.IsPlaying)
-            sentinelIntroCinematic.Stop(); // its finished event routes back through tryFinishIntro
-        else
-        {
-            cinematicDone = true;
-            tryFinishIntro();
-        }
     }
 
     // Idempotent: the freeze is released exactly once however many paths reach here.
@@ -340,9 +319,6 @@ public class ZephyrAct1BeatManager : sceneBeatManager
             StopCoroutine(introRoutine);
             introRoutine = null;
         }
-
-        if (sentinelIntroCinematic != null)
-            sentinelIntroCinematic.OnCinematicTargetReached.RemoveListener(onCinematicTargetReached);
 
         if (playerFrozen)
         {

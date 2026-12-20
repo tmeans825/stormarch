@@ -117,6 +117,10 @@ public class Enemy : Humanoid
     // describe this component's actual lifetime, and SaveManager.loadSceneData runs after Start().
     [System.NonSerialized] private bool hasStarted = false;
     [System.NonSerialized] private bool aggroQueuedBeforeStart = false;
+    // The scene-data-loaded event reached us before Start() (an enemy that ES3 re-activated during load).
+    // Character.originalSpeed doesn't exist yet and baseSpeed holds the saved, already-slowed value, so
+    // the baseline restore is deferred to the end of Start().
+    [System.NonSerialized] private bool baselinesPending = false;
     // Temporarily out of play (Burrower underground, Sentinel curled). Distinct from isDocile,
     // which is authored/story state and IS persisted - see isPassive().
     [System.NonSerialized] protected bool isRetracted = false;
@@ -199,6 +203,11 @@ public class Enemy : Humanoid
         // applyOnStart would fire a second, unremovable +penaltyDelta over the same area on top of
         // the one applyGraphPenalty tracks. Disabling the component stops OnEnable/Start/OnPostScan.
         if (penaltyModifier != null) penaltyModifier.enabled = false;
+
+        // ES3 restored baseSpeed (saved mid-pace, already slowed) before this first Start; enemyOriginalSpeed
+        // was captured in Awake, ahead of that restore, so it is the authored value.
+        if (baselinesPending)
+            baseSpeed = enemyOriginalSpeed;
 
         int act = SaveManager.instance.act;
 
@@ -301,6 +310,13 @@ public class Enemy : Humanoid
         // Never reset hasStarted - Unity calls Start() once per component, so clearing it on
         // disable/respawn/pool reuse would queue every future aggro forever.
         hasStarted = true;
+
+        if (baselinesPending)
+        {
+            baselinesPending = false;
+            restoreAuthoredBaselines(); // originalSpeed and the animator baselines are valid now
+        }
+
         bool replayAggro = aggroQueuedBeforeStart;
         aggroQueuedBeforeStart = false;
         if (replayAggro)
@@ -623,10 +639,11 @@ public class Enemy : Humanoid
 
         if (scriptedMove)
         {
-            // Arrived at a moveOneShot destination. The caller decides what happens next (e.g. resumePacing),
-            // so skip the pace pause and idle() below.
+            // Arrived at a moveOneShot destination. Pacers go back to their route (first target), non-pacers
+            // just stop; skip the pace pause and idle() below.
             System.Action arrived = onScriptedMoveArrived;
             clearScriptedMove();
+            resumePacing(0);
             if (arrived != null)
                 arrived();
             return;
@@ -700,9 +717,10 @@ public class Enemy : Humanoid
 
     /// <summary>
     /// Scripted one-shot walk: moves to <paramref name="destination"/> once, then calls <paramref name="onArrived"/>
-    /// and does nothing else (no pacing, no idle). While it runs the enemy ignores the player and every other
+    /// and does nothing else until it arrives. While it runs the enemy ignores the player and every other
     /// startMoving caller. The callback is dropped, not invoked, if the enemy dies or is disabled first.
-    /// Pacers should be handed back with <see cref="resumePacing"/> from the callback.
+    /// On arrival a pacer automatically resumes its route from the first target (<see cref="resumePacing"/>,
+    /// before the callback runs); a non-pacer just stops. <paramref name="onArrived"/> may be null.
     /// </summary>
     public void moveOneShot(Vector2 destination, float speedModifier, System.Action onArrived)
     {
@@ -948,6 +966,7 @@ public class Enemy : Humanoid
     {
         clearScriptedMove();
         StopAllCoroutines();
+        restoreStateAfterCoroutineStop();
         // StopAllCoroutines leaves Invokes running. A stale subclass transition during the death
         // animation can re-arm updatePath, which would then keep calling seeker.StartPath on a
         // corpse whose seeker is disabled below. respawnFromDeath already does this.
@@ -1075,6 +1094,15 @@ public class Enemy : Humanoid
         // respawnFromDeath re-applies these baselines if it is ever revived.
         if (isDead)
             return;
+
+        // ES3 can re-activate a saved-active enemy inside loadSceneData, so this event arrives before
+        // Start(). resumeOriginalAnimAndSpeed would then write the uncaptured originalSpeed (0) into
+        // baseSpeed and Start would capture that 0 as the baseline. Wait for Start instead.
+        if (!hasStarted)
+        {
+            baselinesPending = true;
+            return;
+        }
 
         restoreAuthoredBaselines();
     }

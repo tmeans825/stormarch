@@ -746,6 +746,7 @@ public class Humanoid : CombatChar
         shields = maxShields;
         isRecharging = false;
         shieldsJustBroke = false;
+        drainingShieldsForAbility = false;
 
         // Death may have left the shield wall mid-deploy. Clean both halves so the
         // revived character isn't standing inside its own deployed shield visual.

@@ -17,6 +17,7 @@ public class MyLuaFunctions : MonoBehaviour
         Lua.RegisterFunction("beginCampRest", this, SymbolExtensions.GetMethodInfo(() => beginCampRest()));
         Lua.RegisterFunction("finishCampRest", this, SymbolExtensions.GetMethodInfo(() => finishCampRest()));
         Lua.RegisterFunction("isCamping", this, SymbolExtensions.GetMethodInfo(() => isCamping()));
+        Lua.RegisterFunction("isInCombat", this, SymbolExtensions.GetMethodInfo(() => isInCombat()));
         Lua.RegisterFunction("summonCamp", this, SymbolExtensions.GetMethodInfo(() => summonCamp()));
         Lua.RegisterFunction("getKey", this, SymbolExtensions.GetMethodInfo(() => getKey("")));
         Lua.RegisterFunction("hasSelfAlignment", this, SymbolExtensions.GetMethodInfo(() => hasSelfAlignment()));
@@ -152,6 +153,12 @@ public class MyLuaFunctions : MonoBehaviour
     public bool isCamping()
     {
         return EventManager.instance.isCampingNow();
+    }
+
+    // True while any enemy is aggroed on the player (GameEvents.enemiesInCombat > 0). For gating story moments, e.g. "not isInCombat()".
+    public bool isInCombat()
+    {
+        return GameEvents.current != null && GameEvents.current.enemiesInCombat > 0;
     }
 
     // Summons/moves the single Deployed Camp to the Camp Summon Rock the player is interacting with.

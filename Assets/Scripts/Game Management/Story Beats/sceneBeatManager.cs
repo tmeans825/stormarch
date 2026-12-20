@@ -73,6 +73,16 @@ public class sceneBeatManager : MonoBehaviour
         return GameDevTestOverrides.instance != null && GameDevTestOverrides.instance.shouldSkipStoryBeats();
     }
 
+    // Older saves can carry a shorter matrix than the current beat-line count. Grows it with zeroed
+    // lines; a no-op when it is already long enough. Opt-in: call from a subclass's loadBeats().
+    protected void ensureBeatLines(int count)
+    {
+        if (beatMatrix == null)
+            beatMatrix = new int[count];
+        else if (beatMatrix.Length < count)
+            System.Array.Resize(ref beatMatrix, count);
+    }
+
     public int getBeatProgress(int beatLine)
     {
         return beatMatrix[beatLine];

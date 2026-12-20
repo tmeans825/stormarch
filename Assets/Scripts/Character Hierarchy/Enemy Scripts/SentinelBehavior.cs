@@ -603,8 +603,13 @@ public class SentinelBehavior : Enemy
         return flankSide;
     }
 
+    [System.NonSerialized] private bool deathSequenceStarted = false;
+
     protected override void triggerDeath(int d)
     {
+        if (!isHuman && deathSequenceStarted)
+            return;
+
         audioManager.PlaySound("Death_Rattle");
 
         if (enemyType == 1)
@@ -614,7 +619,13 @@ public class SentinelBehavior : Enemy
 
         if (!isHuman)
         {
+            // isDead/enemyIsDying are deferred until the countdown ends, so the guard at the top of
+            // this method is what stops a second lethal call restarting it and spawning another explosion.
+            deathSequenceStarted = true;
+
             StopAllCoroutines();
+            // The kill above can strand a mid-flash zero body scale and stuck invulnerable/stun flags.
+            restoreStateAfterCoroutineStop();
             StartCoroutine(detonationCountdown(d));
             return;
         }
@@ -635,6 +646,7 @@ public class SentinelBehavior : Enemy
     {
         base.respawnFromDeath(); // restoreAuthoredBaselines() covers behaviorType
 
+        deathSequenceStarted = false;
         reFlank = originalReFlank;
         readyToReFlank = false;
         nextReFlank = 0f;

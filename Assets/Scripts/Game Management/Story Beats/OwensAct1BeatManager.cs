@@ -100,8 +100,7 @@ public class OwensAct1BeatManager : sceneBeatManager
     protected override void loadBeats()
     {
         // Saves from before the homestead line existed carry a shorter matrix.
-        if (beatMatrix.Length < BEAT_LINE_COUNT)
-            System.Array.Resize(ref beatMatrix, BEAT_LINE_COUNT);
+        ensureBeatLines(BEAT_LINE_COUNT);
 
         if (shouldSkipBeats())
             beatMatrix[0] = WOKE_FROM_DREAM_BEAT;

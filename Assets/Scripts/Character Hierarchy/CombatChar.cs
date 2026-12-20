@@ -294,7 +294,8 @@ public class CombatChar : Character
 
         nextBleed = Time.time + bleedCooldown;
 
-        if (!isFlickering)
+        // health <= 0 (not isDead): subclasses such as Sentinel defer isDead during a death countdown.
+        if (!isFlickering && health > 0)
             StartCoroutine(flashFeedback());
 
         if (!shieldsJustBroke)
@@ -362,6 +363,7 @@ public class CombatChar : Character
     public virtual void respawnFromDeath()
     {
         StopAllCoroutines();
+        restoreStateAfterCoroutineStop();
 
         isDead = false;
         isBleeding = false;
@@ -446,6 +448,16 @@ public class CombatChar : Character
             if (c.isPlayerChar) continue;
             c.captureSpawnAnchorIfMissing();
         }
+    }
+
+    // StopAllCoroutines kills flashFeedback / invulnerableFrame / stunForSeconds mid-run, leaving the
+    // body scaled to zero (invisible) and their guard flags stuck. Call right after any StopAllCoroutines.
+    protected void restoreStateAfterCoroutineStop()
+    {
+        reScaleBody(originalScale);
+        isFlickering = false;
+        invulnerable = false;
+        isStunned = false;
     }
 
     private IEnumerator flashFeedback()
