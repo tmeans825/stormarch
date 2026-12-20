@@ -120,6 +120,10 @@ public class Enemy : Humanoid
     // Temporarily out of play (Burrower underground, Sentinel curled). Distinct from isDocile,
     // which is authored/story state and IS persisted - see isPassive().
     [System.NonSerialized] protected bool isRetracted = false;
+    // A story script is walking this enemy somewhere (moveOneShot). Combat and every other
+    // startMoving caller are suppressed until it arrives or is cancelled. See moveOneShot.
+    [System.NonSerialized] private bool scriptedMove = false;
+    [System.NonSerialized] private System.Action onScriptedMoveArrived;
     // The GameEvents instance we subscribed to, so unsubscribing survives a singleton swap.
     [System.NonSerialized] private GameEvents subscribedEvents;
     // DEPRECATED: direction smoothing handled in Character.getNewDirection + commit debounce.
@@ -338,6 +342,9 @@ public class Enemy : Humanoid
 
     private void checkForStateChanges()
     {
+        if (scriptedMove) // scripted walk: don't notice the player, don't change state
+            return;
+
         // First - disengage completely if player is gone
         if (PlayerController.instance == null || PlayerController.instance.checkForDead())
         {
@@ -614,6 +621,17 @@ public class Enemy : Humanoid
         checkForMove();
         CancelInvoke();
 
+        if (scriptedMove)
+        {
+            // Arrived at a moveOneShot destination. The caller decides what happens next (e.g. resumePacing),
+            // so skip the pace pause and idle() below.
+            System.Action arrived = onScriptedMoveArrived;
+            clearScriptedMove();
+            if (arrived != null)
+                arrived();
+            return;
+        }
+
         if (wasReturning)
         {
             // Arrived home. Common cleanup above already ran; idle() may restart pacing via startMoving,
@@ -636,6 +654,8 @@ public class Enemy : Humanoid
     private IEnumerator pauseBeforeNextPace()
     {
         yield return new WaitForSeconds(pauseAtTarget);
+        if (scriptedMove)
+            yield break;
         if (state == State.Idle && idleType == 1) // only if haven't aggro'd or something 
             idle(); // next target
     }
@@ -671,6 +691,66 @@ public class Enemy : Humanoid
     }
 
     protected void startMoving(Vector2 t)
+    {
+        if (scriptedMove) // a moveOneShot owns movement until it arrives
+            return;
+
+        startMovingInternal(t);
+    }
+
+    /// <summary>
+    /// Scripted one-shot walk: moves to <paramref name="destination"/> once, then calls <paramref name="onArrived"/>
+    /// and does nothing else (no pacing, no idle). While it runs the enemy ignores the player and every other
+    /// startMoving caller. The callback is dropped, not invoked, if the enemy dies or is disabled first.
+    /// Pacers should be handed back with <see cref="resumePacing"/> from the callback.
+    /// </summary>
+    public void moveOneShot(Vector2 destination, float speedModifier, System.Action onArrived)
+    {
+        if (isDead)
+            return;
+
+        scriptedMove = true;
+        onScriptedMoveArrived = onArrived;
+
+        // Start() may already have slowed us for pacing; run from the authored baseline.
+        resumeOriginalAnimAndSpeed();
+        if (!Mathf.Approximately(speedModifier, 1f))
+            slowAnimAndSpeed(speedModifier);
+
+        enemyMoving = false; // force the restart path so a half-finished pace route isn't reused
+        startMovingInternal(destination);
+    }
+
+    /// <summary>Hands a scripted enemy back to its pace route; the next target is paceTargets[fromIndex + 1].</summary>
+    public void resumePacing(int fromIndex)
+    {
+        clearScriptedMove(); // also serves as the cancel for a moveOneShot that never arrived
+
+        // Not started yet: Start() will apply the pace speed and begin pacing itself, and the speed
+        // baselines it captures don't exist until then.
+        if (!hasStarted || idleType != 1 || paceTargets == null || paceTargets.Length == 0)
+            return;
+
+        // Drop a half-finished scripted route so it can't be followed or fake an arrival.
+        CancelInvoke("updatePath");
+        path = null;
+        currentWaypoint = 0;
+        enemyMoving = false;
+        reachedEndOfPath = true;
+
+        paceIndex = Mathf.Clamp(fromIndex, 0, paceTargets.Length - 1);
+        resumeOriginalAnimAndSpeed(); // slowAnimAndSpeed multiplies, so reset before re-applying
+        slowAnimAndSpeed(paceSpeedModifier);
+        idle();
+    }
+
+    private void clearScriptedMove()
+    {
+        scriptedMove = false;
+        onScriptedMoveArrived = null;
+    }
+
+    private void startMovingInternal(Vector2 t)
     {
         // Callers routinely assign `target` themselves and pass it straight back, which defeated the
         // old `target != t` guard and stranded the enemy with reachedEndOfPath == true while
@@ -714,6 +794,9 @@ public class Enemy : Humanoid
 
     public virtual void aggro()
     {
+        if (scriptedMove)
+            return;
+
         if (!hasStarted)
         {
             // Activated and aggroed in the same frame. Start() has not run yet and its
@@ -863,6 +946,7 @@ public class Enemy : Humanoid
 
     public override void characterDeath()
     {
+        clearScriptedMove();
         StopAllCoroutines();
         // StopAllCoroutines leaves Invokes running. A stale subclass transition during the death
         // animation can re-arm updatePath, which would then keep calling seeker.StartPath on a
@@ -934,6 +1018,7 @@ public class Enemy : Humanoid
         }
         resetMainRendererColors(Color.white);
 
+        clearScriptedMove();
         paceIndex = 0;
         state = State.Idle;
         changeState(State.Idle);
@@ -1022,6 +1107,7 @@ public class Enemy : Humanoid
         // register (its `state != Idle` guard rejects it), so it would fight without ever rejoining
         // aggroedEnemies or the combat count. Assign directly rather than via changeState - that
         // calls idle(), which can start pacing movement on an object that is being disabled.
+        clearScriptedMove();
         CancelInvoke("updatePath");
         path = null;
         currentWaypoint = 0;
@@ -1038,7 +1124,8 @@ public class Enemy : Humanoid
         timeSinceLastStuckCheck = 0.0f;
         lastPos = transform.position;
 
-        if (rb != null)
+        // Burrowers use a Static body (immovable by design); Unity warns on any velocity write to one.
+        if (rb != null && rb.bodyType != RigidbodyType2D.Static)
             rb.velocity = Vector2.zero;
     }
 

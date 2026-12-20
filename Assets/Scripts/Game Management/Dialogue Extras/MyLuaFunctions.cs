@@ -25,6 +25,7 @@ public class MyLuaFunctions : MonoBehaviour
         Lua.RegisterFunction("hasCommunityAlignment", this, SymbolExtensions.GetMethodInfo(() => hasCommunityAlignment()));
         Lua.RegisterFunction("discoverLocation", this, SymbolExtensions.GetMethodInfo(() => discoverLocation("")));
         Lua.RegisterFunction("startBreadLine", this, SymbolExtensions.GetMethodInfo(() => startBreadLine()));
+        Lua.RegisterFunction("finishZephyrOwenRescue", this, SymbolExtensions.GetMethodInfo(() => finishZephyrOwenRescue()));
     }
 
     void OnDisable()
@@ -88,6 +89,19 @@ public class MyLuaFunctions : MonoBehaviour
         }
 
         manager.standInBreadLine();
+    }
+
+    // Zephyr only: ends the Owen storm rescue (unlocks Owen's Farm + the hoverbike). No-op outside Zephyr.
+    public void finishZephyrOwenRescue()
+    {
+        ZephyrAct1BeatManager manager = sceneBeatManager.instance as ZephyrAct1BeatManager;
+        if (manager == null)
+        {
+            Debug.LogWarning("finishZephyrOwenRescue(): no Zephyr beat manager in this scene.");
+            return;
+        }
+
+        manager.finishOwenRescue();
     }
 
     // CONDITIONS

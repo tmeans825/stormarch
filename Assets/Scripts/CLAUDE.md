@@ -128,6 +128,8 @@ The live system is `sceneBeatManager` (`Game Management/Story Beats/`), one subc
 
 Reusable pieces: `PlayerProfileApplier` (per-scene protagonist name/look override; the save slot reads the name via `SaveManager.getSlotPlayerDisplayName`), `TimeFreezeController` (freeze-and-aim, ends on `onBulletCreate`, restores the prior timeScale), `CanvasMaster.fadeBlack` (unscaled fade), `CrateDropZone`. Scenes that are saved in but not fast-travel map locations (e.g. the standalone prologue `Act0_Adamantine`) go in `SaveManager.NON_TRAVELABLE_SCENENAME_TO_LOCATIONNAME_DICT`.
 
+**Cutscenes**: when asked for a cutscene, cinematic, camera pan/follow, or scripted intro (or to turn a beat trigger into one), invoke the `cutscene-authoring` skill first (`.claude/skills/cutscene-authoring/`). It covers `ProCamera2DCinematics`, the beat-manager entry/finish pattern, `Enemy.moveOneShot`, and the scene-YAML wiring. Worked example: `ZephyrAct1BeatManager`.
+
 **Building new scenes/levels**: use the project skills in `.claude/skills/` — `new-scene-toolkit` (generate scene YAML from the template, validators), `scene-barks-and-beats` (beat/bark/trigger conventions, beat manager template), `dialogue-db-authoring` (actors/quests/conversations) — and the `act-scene-builder` / `scene-yaml-reviewer` agents in `.claude/agents/`.
 
 ## Singleton Pattern
