@@ -49,7 +49,8 @@ public class SettingsMenu : MonoBehaviour
 
     public GameObject saveObj;
     public GameObject exitObj;
-    public GameObject confirmExitObj;
+    // Every object a confirm flow turns on (prompt + its back button), for all flows.
+    public GameObject[] confirmStateObjs;
 
     [System.NonSerialized]
     public static SettingsMenu instance;
@@ -181,7 +182,8 @@ public class SettingsMenu : MonoBehaviour
         {
             saveObj.SetActive(true);
             exitObj.SetActive(true);
-            confirmExitObj.SetActive(false);
+            foreach (GameObject confirmStateObj in confirmStateObjs)
+                confirmStateObj.SetActive(false);
             // Exit no longer triggers a save, so the combat/bleeding interlock that
             // used to gray this button out is gone — it's always interactable.
             saveButtonObj.interactable = true;

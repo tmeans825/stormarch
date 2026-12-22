@@ -222,6 +222,16 @@ public class KiplingController : MonoBehaviour
         isKipOnShoulders = false;
     }
 
+    // Kipling joins the player from a spot in the world (e.g. his rescue): he appears there as the
+    // deployed Kipling and runs back like any other return.
+    public void joinFromWorld(Vector3 startingPos)
+    {
+        PlayerController.instance.hasKipling = true;
+        isKipOnShoulders = true; // deployMobileKip toggles this off
+        deployMobileKip(startingPos);
+        kb.returnToPlayer();
+    }
+
     public void returnKipling()
     {
         // Reparent under the player so the idle/on-shoulders Kipling shares the

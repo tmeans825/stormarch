@@ -17,6 +17,11 @@ public class LevelLoader : MonoBehaviour
     [System.NonSerialized]
     public static LevelLoader instance;
 
+    // False from the start of a scene load until that scene's save data has been applied.
+    // Anything that must not act on fresh-scene state (e.g. LootPlacer) waits on this.
+    [System.NonSerialized]
+    public static bool sceneDataReady;
+
     void Awake()
     {
         if (instance == null && this != instance)
@@ -27,6 +32,7 @@ public class LevelLoader : MonoBehaviour
 
     public void Start()
     {
+        sceneDataReady = false;
         StartCoroutine(sceneReady());
     }
 
@@ -54,6 +60,7 @@ public class LevelLoader : MonoBehaviour
             SaveManager.instance.clearPendingArrival();
         }
 
+        sceneDataReady = true;
         GameEvents.current.sceneTransitionComplete();
         //Debug.Log("Scene transition complete");
     }
@@ -103,6 +110,8 @@ public class LevelLoader : MonoBehaviour
 
         onScreenCovered?.Invoke();
 
+        // Cleared before the load so the new scene's Start() calls never see a stale true.
+        sceneDataReady = false;
         AsyncOperation asyncLoad = SceneManager.LoadSceneAsync(levelName);
 
         // Wait until the asynchronous scene fully loads

@@ -19,6 +19,8 @@ public class Character : Entity
     public float slowdownModifier;
     public float shieldsSlowdownModifier = 0.5f;
     public float slideSpeed;
+    // Never saved: triggerDeath overwrites it, and a saved death value would become the "alive" baseline.
+    [ES3NonSerializable]
     public float slideSlowdownModifier;
     public float slideCooldownIncrement;
 
@@ -109,6 +111,9 @@ public class Character : Entity
     private bool isOnMetal = false;
 
     private SpriteRenderer[] renderers;
+    // False until Start has run, i.e. until the object has been active for a frame.
+    protected bool hasRunStart = false;
+    private bool hideCorpsePending = false;
 
     private Animator parentAnimator;
 
@@ -128,12 +133,6 @@ public class Character : Entity
     // Start is called before the first frame update
     protected override void Start()
     {
-        if (isDead)
-        {
-            this.gameObject.SetActive(false);
-            return;
-        }
-
         rb = GetComponent<Rigidbody2D>();
         
         chestAnimator = transform.GetChild(0).GetComponent<Animator>();
@@ -179,6 +178,11 @@ public class Character : Entity
         directionCurrentlyFacing = startingDirection;
 
         base.Start();
+
+        hasRunStart = true;
+        // A character loaded as a corpse still initializes fully, so it can be revived later: Unity
+        // never re-runs Start. Hidden in LateUpdate, after the subclass Start methods have finished.
+        hideCorpsePending = isDead;
     }
 
     protected virtual void Update()
@@ -188,6 +192,16 @@ public class Character : Entity
 
     private void LateUpdate()
     {
+        if (hideCorpsePending)
+        {
+            hideCorpsePending = false;
+            if (isDead)
+            {
+                gameObject.SetActive(false);
+                return;
+            }
+        }
+
         checkForGameBreakingBugs();
         overrideAllSprites();
     }

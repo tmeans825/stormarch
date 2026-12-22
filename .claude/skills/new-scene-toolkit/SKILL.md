@@ -1,6 +1,6 @@
 ---
 name: new-scene-toolkit
-description: Generate a rough-draft Unity scene (tile blockout, NPCs, props, barks, beat triggers, beat manager) for a new act/level by hand-authoring scene YAML from _TEMPLATE SCENE.unity with the Python scripts in this skill. Use when asked to build, mock up or block out a new scene/level/act, add a scene to the build, or place many objects/tiles in a scene without opening the Unity Editor. Pair with the scene-barks-and-beats and dialogue-db-authoring skills.
+description: Generate a rough-draft Unity scene (tile blockout, NPCs, props, barks, beat triggers, beat manager) for a new act/level by hand-authoring scene YAML from _TEMPLATE SCENE.unity with the Python scripts in this skill. Use when asked to build, mock up or block out a new scene/level/act, add a scene to the build, or place many objects/tiles in a scene without opening the Unity Editor. Also covers safely hand-editing an existing scene (see "Editing an existing scene") and listing what its beat triggers are wired to. Pair with the scene-barks-and-beats and dialogue-db-authoring skills.
 ---
 
 # New scene toolkit (hand-generated Unity scene YAML)
@@ -17,6 +17,8 @@ Python: `/c/Python314/python` (Git Bash) — the bare `python3` alias is a Store
 | `prefabinfo.py` | `info("Env/Obstacles/Crate.prefab")` -> (guid, root transform id, root GO id, root components) — the ids PrefabInstance mods target |
 | `dialogue_lib.py` | `DialogueAuthor`: actors, quests, barks, conversations -> appended to the Dialogue Database (see dialogue-db-authoring skill) |
 | `validate_scene.py` / `validate_dialogue.py` | structural validators (run these every time) |
+| `scene_wiring.py` | `<scene> [name regex]`: what fires each Beat Trigger and what it calls, with real object names |
+| `scene_diff.py` | `<before> <after>`: which blocks an edit added/removed/changed; fails on duplicate or newly missing fileIDs |
 | `example_scene.py` | minimal spec; **copy it** as the starting point for a real scene |
 
 ## Workflow
@@ -30,6 +32,17 @@ Python: `/c/Python314/python` (Git Bash) — the bare `python3` alias is a Store
 8. **Compile check**: PowerShell `dotnet build Assembly-CSharp.csproj --no-restore -p:LangVersion=9.0` (Git Bash mangles `/p:` — use `-p:` or PowerShell).
 9. **Independent review** with the `scene-yaml-reviewer` agent (Codex second opinion) before handing over.
 10. **Tell the user the Editor steps** (below), and ask them to press Play from the new scene and paste any Console errors: structural validation can't see runtime type/lifecycle errors, and fixing them is an expected final loop (patch the generator spec AND the scene in place — the user may have saved the scene in Unity, so check the file's mtime/size first and prefer in-place patches over regenerating).
+
+## Editing an existing scene
+The user is often working in the same scene in Unity, so an edit on disk can cost them work.
+1. **Look first**: `git status`, the scene's modified time, and whether `Unity.exe` is running (`tasklist`). Uncommitted changes are the user's; build on the current file, never on a committed copy.
+2. **If Unity is open**, ask them to save the scene before you write. You can't see unsaved Editor changes.
+3. **Back up** the scene to the scratchpad.
+4. **Edit with a script** that asserts each anchor matches exactly once, and that the modified time hasn't changed just before writing. Scenes use LF line endings: read and write bytes.
+5. **Prove it**: `scene_diff.py <backup> <scene>` must list only the blocks you meant to touch.
+6. **Warn the user** in the final message: choose **Reload** in Unity when prompted. Reloading discards unsaved Editor changes, and saving over the file without reloading removes your edit.
+
+Adding references to a component in a prefab instance means appending overrides just before that instance's `m_RemovedComponents`. The target must be a stripped block already in the scene, or one you add.
 
 ## Hard-won facts (don't rediscover)
 - **Tilemaps**: template Tilemap objects are `Tilemap_GROUND/_DYNAMIC/_METAL_GROUND/_INDOOR_FLOOR/_OVERHEAD/_OVERHEAD_NOCOLLIDERS/_Roof_Low/_Roof_High/_WATER/_WATER_BLOCKING`. Colliders (+Composite) are on DYNAMIC, OVERHEAD, METAL_GROUND, INDOOR_FLOOR, WATER*. DYNAMIC = walls/fences. Tile arrays are rewritten wholesale by `set_tilemap`; per-cell `m_AllTileFlags: 1073741825`, object index `65535`.

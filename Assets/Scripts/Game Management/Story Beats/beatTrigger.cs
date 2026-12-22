@@ -12,6 +12,8 @@ public class beatTrigger : MonoBehaviour
     public int type = 0;
     [Tooltip("Null will assume only player can trigger")]
     public List<GameObject> objsThatCanTrigger = new List<GameObject>();
+    [Tooltip("Unaggro type only: ignore combat ending until all of these are dead. Empty = any combat ending fires it")]
+    public List<Enemy> enemiesThatMustBeDead = new List<Enemy>();
     public float delayForInvoke = 0f;
     public UnityEvent eventToTrigger;
     private Collider2D coll;
@@ -45,7 +47,19 @@ public class beatTrigger : MonoBehaviour
 
     private void OnUnaggro()
     {
-        StartCoroutine(triggerEvent());
+        // Escaping, dying, or finishing an unrelated fight also ends combat.
+        if (requiredEnemiesDead())
+            StartCoroutine(triggerEvent());
+    }
+
+    private bool requiredEnemiesDead()
+    {
+        foreach (Enemy enemy in enemiesThatMustBeDead)
+        {
+            if (enemy != null && !enemy.isDead)
+                return false;
+        }
+        return true;
     }
 
     private void OnEnable()
@@ -61,6 +75,13 @@ public class beatTrigger : MonoBehaviour
 
         triggered = true;
         yield return new WaitForSeconds(delayForInvoke);
+
+        if (type == 1 && !requiredEnemiesDead()) // revived during the delay (player died or rested): stay armed
+        {
+            triggered = false;
+            yield break;
+        }
+
         eventToTrigger.Invoke();
 
         if (autoDeactivate)

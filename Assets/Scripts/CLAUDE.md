@@ -2,7 +2,7 @@
 
 Guidance for Claude Code working in `Assets/Scripts` (Stormfall — 2D Unity top-down RPG, ~29K LOC, 184 scripts).
 
-**No build/test CLI** — everything runs through the Unity Editor. Don't try to compile or run tests.
+**No test CLI** — the game only runs in the Unity Editor, so behavior is verified by playtesting. After C# edits, do a compile check from the project root: `dotnet build Assembly-CSharp.csproj --no-restore -p:LangVersion=9.0`. Use `-p:`, not `/p:` (Git Bash mangles it). Brand-new `.cs` files aren't in the generated csproj until Unity refreshes; add a `<Compile Include>` line for the check.
 
 **Plugins**: EasySave 3 (ES3), A* Pathfinding, Pixel Crushers Dialogue, ProCamera2D, TextMesh Pro, URP, HighlightPlus2D, RainMaker.
 
@@ -63,6 +63,7 @@ Locations: `Character Hierarchy/`, enemies in `Enemy Scripts/`, player in `Playe
 - **Camp save ordering**: camp savepoints write camp position **after** `saveSceneData() + WaitForActiveSave()` to avoid sync-vs-background race.
 - **Dream world**: inventory keyed `InventoryManager<sceneName>` (scene-scoped, not shared).
 - **Death respawn (Dark Souls style)**: `EventManager.deathPostProcessTransition` overrides position to `getRespawnPositionForScene()` (last camp → first-entry), `prepareForRespawnSave()` reverses death state, then save + reload. Save-before-reload means load reads alive state — no death branch in load.
+- **What death and resting reset**: both revive dead enemies and send living ones back to spawn (except `noRespawn` or hidden ones), and restore crates, pushables, clotberries and oilthistle. They do **not** reset beat triggers (used ones stay used, armed ones stay armed) or beats. A plain reload or traveling back revives nothing.
 - **`AutoSaveBehavior`**: Supply Cache (`isCamp=false`, one-time, `usedUp` permanent) vs Camp/Powered Chest (`isCamp=true`, 5s cooldown, records last camp pos). Saves disabled during combat (`onAggro`/`onUnaggro` toggles collider).
 
 ⚠️ **Don't call ES3 directly from UI scripts** — add an accessor on `SaveManager` and call that.
@@ -98,6 +99,8 @@ Locations: `Character Hierarchy/`, enemies in `Enemy Scripts/`, player in `Playe
 
 **Alignment**: `Vector2 alignmentArray` → `alignmentQuadrant` (Center / OrderSelf / FreedomSelf / FreedomCommunity / OrderCommunity). Drives dialogue/NPC reactions.
 
+**Bleeding**: drains the current health orb until it runs out or the player heals; can kill on the last orb. Paused during conversations (`isBleedPaused()`). Autosaves and Interact with people are blocked while bleeding.
+
 **Damage**: 0.1s i-frames per hit; blood vignette + screen shake; distinct audio for shield vs health.
 
 ## Animation
@@ -129,6 +132,10 @@ The live system is `sceneBeatManager` (`Game Management/Story Beats/`), one subc
 Reusable pieces: `PlayerProfileApplier` (per-scene protagonist name/look override; the save slot reads the name via `SaveManager.getSlotPlayerDisplayName`), `TimeFreezeController` (freeze-and-aim, ends on `onBulletCreate`, restores the prior timeScale), `CanvasMaster.fadeBlack` (unscaled fade), `CrateDropZone`. Scenes that are saved in but not fast-travel map locations (e.g. the standalone prologue `Act0_Adamantine`) go in `SaveManager.NON_TRAVELABLE_SCENENAME_TO_LOCATIONNAME_DICT`.
 
 **Cutscenes**: when asked for a cutscene, cinematic, camera pan/follow, or scripted intro (or to turn a beat trigger into one), invoke the `cutscene-authoring` skill first (`.claude/skills/cutscene-authoring/`). It covers `ProCamera2DCinematics`, the beat-manager entry/finish pattern, `Enemy.moveOneShot`, and the scene-YAML wiring. Worked example: `ZephyrAct1BeatManager`.
+
+**Fights with waves, or anything that happens once enemies are dead**: invoke the `encounter-authoring` skill first. `onUnaggro` means combat ended, not that the enemies died.
+
+**Hand-editing an existing scene**: follow "Editing an existing scene" in the `new-scene-toolkit` skill (Unity is often open on it).
 
 **Building new scenes/levels**: use the project skills in `.claude/skills/` — `new-scene-toolkit` (generate scene YAML from the template, validators), `scene-barks-and-beats` (beat/bark/trigger conventions, beat manager template), `dialogue-db-authoring` (actors/quests/conversations) — and the `act-scene-builder` / `scene-yaml-reviewer` agents in `.claude/agents/`.
 

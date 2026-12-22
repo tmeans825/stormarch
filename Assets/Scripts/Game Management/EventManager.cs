@@ -23,9 +23,9 @@ public class EventManager : MonoBehaviour
     public static EventManager instance;
 
     public GameObject amObj;
-    public GameObject indoorZoomObj;
-    public Tilemap roofMap1;
-    public Tilemap roofMap2;
+    [ES3NonSerializable] public GameObject indoorZoomObj;
+    [ES3NonSerializable] public Tilemap roofMap1;
+    [ES3NonSerializable] public Tilemap roofMap2;
     public TextMeshProTypewriterEffect typewriter;
     public StandardDialogueUI dialogueUI;
     public float fadeDuration = 0.5f; // Duration of the fade effect in seconds

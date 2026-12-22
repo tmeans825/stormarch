@@ -163,11 +163,18 @@ public class CombatChar : Character
     {
         if (!isDead)
         {
-            if (isBleeding && Time.time > nextBleed)
+            if (isBleeding && isBleedPaused())
+                nextBleed += Time.deltaTime; // hold the timer (and the HUD bleed meter that reads it) in place
+            else if (isBleeding && Time.time > nextBleed)
                 damageCharacter(bleedAmount, transform.position, true, false, true, false);
         }
 
         base.Update();
+    }
+
+    protected virtual bool isBleedPaused()
+    {
+        return false;
     }
 
     public virtual void stun(float length, GameObject stunParticles, bool overloadAfter = false)
@@ -412,6 +419,17 @@ public class CombatChar : Character
         }
     }
 
+    // Revive for a character whose Start has not run (saved inactive, so never activated this load).
+    // respawnFromDeath needs what Start caches; here only the saved state is reset and Start does the rest.
+    protected virtual void reviveBeforeStart()
+    {
+        isDead = false;
+        isBleeding = false;
+        health = maxHealth;
+        if (spawnAnchorRecorded)
+            transform.position = originalSpawnPosition;
+    }
+
     // Resets respawnable CombatChars in the loaded scene back to their spawn anchor:
     //   - dead respawnable       -> activate (if inactive) + respawnFromDeath()
     //   - living + active         -> respawnFromDeath() (teleport back, clear aggro/path)
@@ -433,8 +451,11 @@ public class CombatChar : Character
             if (!deadToRevive && !aliveAndActive) continue;
 
             if (deadToRevive && !c.gameObject.activeSelf)
-                c.gameObject.SetActive(true);
-            c.respawnFromDeath();
+                c.gameObject.SetActive(true); // Start still waits until after this call
+            if (c.hasRunStart)
+                c.respawnFromDeath();
+            else
+                c.reviveBeforeStart();
         }
     }
 

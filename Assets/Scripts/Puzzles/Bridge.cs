@@ -26,6 +26,9 @@ public class Bridge : PuzzlePiece
     private const float WATER_TOP_MARGIN = 0f;
     private const float WATER_BOTTOM_MARGIN = 0f;
     private const float LIGHT_Y_OFFSET = 0f;
+    // After a load, how long to let saved power sources (computers, crates on plates) switch back on.
+    private const int LOAD_POWER_SETTLE_FRAMES = 5;
+    private const float LOAD_POWER_SETTLE_SECONDS = 0.25f;
 
     public int powerRequired = 1;
     public float movementSpeed = 2f;
@@ -33,6 +36,8 @@ public class Bridge : PuzzlePiece
     public float endY;
     public float maxShake = 0.2f;
     public float shakeDelay = 0.1f;
+    [Tooltip("Tick for bridges opened permanently by something that isn't saved (a button, a story beat). Otherwise an extended bridge with no power retracts after a load.")]
+    public bool stayExtendedAfterLoad = false;
     //public Collider2D bounds;
 
     private GameObject onLight;
@@ -89,14 +94,71 @@ public class Bridge : PuzzlePiece
 
         autoFitColliders();
 
-        if(extended)
-        {
-            togglePower(true);
-        }
+        GameEvents.current.onPreviousSceneDataLoaded += previousSceneDataLoaded;
+        if (LevelLoader.sceneDataReady) // first activated after the load, so the event has already fired
+            previousSceneDataLoaded();
 
         //if (transform.rotation.z == 90 || transform.rotation.z == -90)
             //isVertical = false;
 
+    }
+
+    private void OnDestroy()
+    {
+        GameEvents.current.onPreviousSceneDataLoaded -= previousSceneDataLoaded;
+    }
+
+    // A save can place the player on the deck, but Kipling always reloads on their shoulders, so nothing
+    // holds the plate down. Snap the deck out, then retract as normal, which carries the player to the
+    // near shore instead of leaving them stuck in the gap.
+    private void previousSceneDataLoaded()
+    {
+        bool isSnappedOut = extended && !topCollider.enabled; // the event can fire more than once per load
+        if (isSnappedOut)
+            return;
+
+        // The gap check covers saves made mid-retract, when extended is already false.
+        if (!extended && !waterTrigger.OverlapPoint(PlayerController.instance.transform.position))
+            return;
+
+        snapExtended();
+
+        if (!stayExtendedAfterLoad)
+            StartCoroutine(retractIfStillUnpowered());
+    }
+
+    private void snapExtended()
+    {
+        StopAllCoroutines();
+        if (isMoving)
+        {
+            isMoving = false;
+            topAudio.StopSound("Move");
+            gearAnimator.Play("Gears_Idle");
+        }
+
+        // Measure before moving the deck: collider bounds don't follow the transform until physics syncs.
+        Physics2D.SyncTransforms();
+        Bounds graphBounds = getGraphUpdateBounds();
+
+        walkway.transform.localPosition = new Vector3(startX, endY);
+        onLight.SetActive(true);
+        applyExtendedState(graphBounds);
+    }
+
+    private IEnumerator retractIfStillUnpowered()
+    {
+        for (int i = 0; i < LOAD_POWER_SETTLE_FRAMES; i++)
+            yield return null;
+        yield return new WaitForSeconds(LOAD_POWER_SETTLE_SECONDS);
+        yield return new WaitForFixedUpdate(); // the player must have registered as a rider
+
+        if (powerReceived >= powerRequired)
+            yield break;
+
+        // Not togglePower(false): no source is switching off, so the power count must not change.
+        startMoveEffects("Move (retract)");
+        StartCoroutine(retract());
     }
 
     private void autoFitColliders()
@@ -364,32 +426,31 @@ public class Bridge : PuzzlePiece
 
         if(on && powerReceived >= powerRequired)
         {
-            if (!isMoving)
-            {
-                isMoving = true;
-                logAudioDiagnostics("Move (extend)");
-                topAudio.PlaySound("Move");
-                gearAnimator.Play("Gears_Animation");
-            }
+            startMoveEffects("Move (extend)");
 
             StopAllCoroutines();
             StartCoroutine(extend());
         }
         else if(!on && powerReceived <= powerRequired)
         {
-            if (!isMoving)
-            {
-                isMoving = true;
-                logAudioDiagnostics("Move (retract)");
-                topAudio.PlaySound("Move");
-                gearAnimator.Play("Gears_Animation");
-            }
+            startMoveEffects("Move (retract)");
 
             StopAllCoroutines();
             StartCoroutine(retract());
         }
 
         return true;
+    }
+
+    private void startMoveEffects(string phase)
+    {
+        if (isMoving)
+            return;
+
+        isMoving = true;
+        logAudioDiagnostics(phase);
+        topAudio.PlaySound("Move");
+        gearAnimator.Play("Gears_Animation");
     }
 
     private IEnumerator extend()
@@ -423,8 +484,6 @@ public class Bridge : PuzzlePiece
 
         Bounds graphBounds = getGraphUpdateBounds();
 
-        colliderEnds.SetActive(false);
-        waterTrigger.enabled = false;
         logAudioDiagnostics("Stop");
         topAudio.StopSound("Move");
         bottomAudio.PlaySound("Stop");
@@ -432,6 +491,14 @@ public class Bridge : PuzzlePiece
         gearAnimator.Play("Gears_Idle");
         ps.Play();
 
+        applyExtendedState(graphBounds);
+    }
+
+    // graphBounds must be measured before this call, while the colliders are still enabled.
+    private void applyExtendedState(Bounds graphBounds)
+    {
+        colliderEnds.SetActive(false);
+        waterTrigger.enabled = false;
         topCollider.enabled = false;
 
         updateGraphs(graphBounds);

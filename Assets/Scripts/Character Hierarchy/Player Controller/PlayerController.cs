@@ -557,6 +557,11 @@ public class PlayerController : Humanoid
         isInvincible = false;
     }
 
+    protected override bool isBleedPaused()
+    {
+        return isInConversation;
+    }
+
     protected override void signalBleed(bool isBleeding)
     {
         HealthUIBehavior.instance.toggleBleed(isBleeding);

@@ -739,6 +739,12 @@ public class Humanoid : CombatChar
         base.triggerDeath(d);
     }
 
+    protected override void reviveBeforeStart()
+    {
+        base.reviveBeforeStart();
+        shields = maxShields;
+    }
+
     public override void respawnFromDeath()
     {
         base.respawnFromDeath();

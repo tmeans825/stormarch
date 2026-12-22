@@ -336,14 +336,20 @@ public class KiplingBehavior : Character
             isCarrying = false;
     }
 
-    public void playerDied()
+    // Run (and swim) back to the player from wherever he currently is, then hop on.
+    public void returnToPlayer()
     {
         isReturning = true;
+        startMoving(player, false);
+    }
+
+    public void playerDied()
+    {
         /*spriteObj.SetActive(false);
         interactKip.transform.localScale = new Vector3(-10f, 10f, 10f);
         interactKip.SetActive(true);
         interactAnim.Play("Kipling_Interact_Right");*/
-        startMoving(player, false);
+        returnToPlayer();
     }
 
     private IEnumerator stopMovingCoroutine()

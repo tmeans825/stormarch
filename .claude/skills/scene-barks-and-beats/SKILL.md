@@ -19,7 +19,7 @@ description: Conventions for story beats, beat triggers, tutorial barks, NPC con
 - Quest/objective alerts are **not automatic**: call `QuestLog.StartQuest/SetQuestState/SetQuestEntryState` (or dialogue `SetQuestState(...)` scripts). `ObjectiveDialogueManagerBehavior` then shows the alert.
 
 ## Beat Trigger (`Prefabs/Game Management/Beat Trigger.prefab`, `beatTrigger.cs`)
-BoxCollider2D trigger + `UnityEvent`; type 0 = player enters, 1 = `onUnaggro`, 2 = on enable. Persistence is the GameObject's saved active state (ES3AutoSave `saveActive`).
+BoxCollider2D trigger + `UnityEvent`; type 0 = player enters, 1 = `onUnaggro` (any combat ending; list enemies in `enemiesThatMustBeDead` to wait for a specific fight, see the encounter-authoring skill), 2 = on enable. Persistence is the GameObject's saved active state (ES3AutoSave `saveActive`).
 `autoDeactivate=1` → fires once then deactivates **even if the invoked method rejected the call**. So: tutorial barks `one_shot=True`; guarded manager methods `one_shot=False`.
 `delayForInvoke` uses scaled time. Commit the beat before the trigger deactivates.
 
@@ -46,6 +46,12 @@ Combat prefabs (Guardians `Enemies/Guardian Prefabsa/`, `Sentinel`, `Wolvolin`) 
 
 ## Scripted-moment recipes
 - *Cutscene dialogue then advance*: `DialogueManager.StartConversation(title)`, wait `isConversationActive` true then false, then continue (the start isn't instant).
+- *Conversation that starts by itself* (no Interact or trigger volume; example `ZephyrAct1BeatManager.tryStartKiplingConversation`):
+  - Check every frame from the beat manager's `Update`, gated on the beat. Start only when `LevelLoader.sceneDataReady`, and the player is not dead, `frozen` (menus, other freezes) or `isSliding`, with no conversation, cutscene or combat running.
+  - The slide check matters: ending a slide plays the run animation, so a player frozen mid-slide can end up running in place.
+  - Bleeding needs no check; it pauses during conversations.
+  - If the player has no other way to start it, keep it pending on the beat so it restarts after a reload or an early exit. That isn't a replay: the beat only advances when the conversation finishes. Use a longer delay after a reload so the scene can fade in.
+- *Reward or swap at the end of a conversation*: use a scene event on the **last line** to set the saved state (beat, unlock flag), because `DialogueAutosaver` saves just after the conversation closes. Do the visible part (swapping characters, movement) in a coroutine that waits for `isConversationActive` to go false, and have `loadBeats()` restore the same end state. The autosaver skips saving while the player is bleeding, so save again once that ends.
 - *Long wait / fade*: `PlayerController.instance.freezeChar(true)` (ref-counted: release exactly once, use try/finally), `yield return CanvasMaster.instance.fadeBlack(true, s)`, `WaitForSecondsRealtime`.
 - *Return to title*: `SaveManager.instance.WaitForActiveSave(); GameEvents.current.returnToTitle(); LevelLoader.instance.loadLevel("TitleScreen");`
 - *Replayed state vs one-shot*: see "loadBeats" above; write the restore path first.

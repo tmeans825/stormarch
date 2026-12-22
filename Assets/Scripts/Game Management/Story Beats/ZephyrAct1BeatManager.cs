@@ -4,7 +4,7 @@ using PixelCrushers.DialogueSystem;
 using Com.LuisPedroFonseca.ProCamera2D;
 
 /// <summary>
-/// Beat manager for Act1_Zephyr (the wreck): the Sentinel intro cutscene and the Owen storm rescue.
+/// Beat manager for Act1_Zephyr (the wreck): the Sentinel intro cutscene, the Kipling rescue and the Owen storm rescue.
 ///
 /// Replay rule: loadBeats() only RESTORES end-state. The one-shot cutscene lives in playSentinelIntro(),
 /// guarded by the current beat.
@@ -19,11 +19,19 @@ public class ZephyrAct1BeatManager : sceneBeatManager
     private const int INTRO_LINE = 0;
     // Beat line 1 - Owen rescue (the storm + Owen runs in + hoverbike unlock)
     //   0 => not started
-    //   1 => storm is on and Owen has been sent for (committed + saved at the start). Reloading from here
-    //        restores a stable checkpoint: Owen waiting at owenMeetPoint, talk to him with Interact
+    //   1 => the storm has been started, but the pickup conversation isn't finished (committed + saved at the
+    //        start). Dying or reloading from here hides Owen, and the trigger runs the rescue again
     //   2 => Owen met the player: Owen's Farm is a travel destination and the hoverbike is usable
     private const int OWEN_LINE = 1;
-    private const int BEAT_LINE_COUNT = 2;
+    // Beat line 2 - Kipling rescue (the Wolvolins, then the Burrower + Sentinel, guarding him)
+    //   0 => fight not cleared
+    //   1 => fight cleared, conversation not finished. Committed immediately because the enemies respawn on
+    //        rest/death. He is across water, so nothing else can start the conversation: it is (re)started
+    //        from Update whenever the player is free, including after a reload
+    //   2 => rescued: the player has Kipling
+    private const int KIPLING_LINE = 2;
+    private const int BEAT_LINE_COUNT = 3;
+    private const string KIPLING_CONVERSATION = "Zephyr/Kipling/Kipling Found";
     private const string OWENS_FARM_LOCATION = "OWEN'S FARM";
 
     [Header("Sentinel intro")]
@@ -40,7 +48,7 @@ public class ZephyrAct1BeatManager : sceneBeatManager
     [Header("Owen rescue")]
     [ES3NonSerializable] public NonCombatChar owen; // starts inactive; its own Interact conversation is the pickup conversation
     [ES3NonSerializable] public Transform owenSpawnPoint; // north of the player; Owen's run starts here
-    [ES3NonSerializable] public Transform owenMeetPoint; // where Owen waits when the run is skipped or the save is reloaded
+    [ES3NonSerializable] public Transform owenMeetPoint; // where Owen waits to be talked to if his run fails
     [ES3NonSerializable] public GameObject owenWalkTrigger; // child of Owen: arrival circle that starts the pickup conversation
     [ES3NonSerializable] public GameObject owenDialogue; // child of Owen: DialogueSystemTrigger (OnEnable) started by the walk trigger
     [ES3NonSerializable] public ProCamera2DCinematics owenCinematic;
@@ -50,6 +58,35 @@ public class ZephyrAct1BeatManager : sceneBeatManager
     [ES3NonSerializable] public float owenRunSpeed = 12f;
     [Tooltip("If Owen hasn't reached the player this many real seconds after the run starts, he is parked at the meet point instead")]
     [ES3NonSerializable] public float owenRescueTimeout = 25f;
+
+    [Header("Kipling rescue")]
+    [ES3NonSerializable] public NonCombatChar kipling; // the rescue-able NPC; swapped for the deployable Kipling afterwards
+    [ES3NonSerializable] public Enemy[] kiplingWolvolins; // wave 1
+    [ES3NonSerializable] public Enemy kiplingBurrower; // wave 2, waits off-map until aggroed
+    [ES3NonSerializable] public Enemy kiplingSentinel; // wave 2, starts inactive
+    [ES3NonSerializable] public GameObject kiplingWaveTwoTrigger; // one-shot unaggro trigger that starts wave 2
+    [Tooltip("Seconds between the last enemy dying and the conversation starting")]
+    [ES3NonSerializable] public float kiplingStartDelay = 0.75f;
+    [Tooltip("Same, after a reload (lets the scene fade in first)")]
+    [ES3NonSerializable] public float kiplingReloadStartDelay = 1.5f;
+    [Tooltip("If wave 2 was left unfinished, it is called back when the player is this close to Kipling")]
+    [ES3NonSerializable] public float kiplingArenaRadius = 35f;
+    [Tooltip("...and has been out of combat for this many seconds")]
+    [ES3NonSerializable] public float kiplingWaveTwoRecallDelay = 5f;
+
+    [Header("Rain")]
+    [Tooltip("Rain before Kipling is rescued, as a fraction of the infestation's rain")]
+    [Range(0f, 1f)]
+    [ES3NonSerializable] public float rainBeforeKipling = 0.2f;
+    [Tooltip("Rain once Kipling is rescued, as a fraction of the infestation's rain")]
+    [Range(0f, 1f)]
+    [ES3NonSerializable] public float rainAfterKipling = 0.5f;
+    [Tooltip("Seconds the rain takes to pick up when Kipling is rescued")]
+    [ES3NonSerializable] public float rainPickUpDuration = 10f;
+
+    private const float KIPLING_RETRY_DELAY = 3f;
+    private float kiplingStartTimer = 0f;
+    private float waveTwoRecallTimer = 0f;
 
     private bool rescueRunning = false;
     private bool owenArrived = false;
@@ -94,7 +131,7 @@ public class ZephyrAct1BeatManager : sceneBeatManager
         if (deathSubscribed || GameEvents.current == null)
             return;
 
-        GameEvents.current.onPlayerDeath += abortRescue;
+        GameEvents.current.onPlayerDeath += handlePlayerDeath;
         deathSubscribed = true;
     }
 
@@ -103,7 +140,7 @@ public class ZephyrAct1BeatManager : sceneBeatManager
         if (!deathSubscribed || GameEvents.current == null)
             return;
 
-        GameEvents.current.onPlayerDeath -= abortRescue;
+        GameEvents.current.onPlayerDeath -= handlePlayerDeath;
         deathSubscribed = false;
     }
 
@@ -158,6 +195,9 @@ public class ZephyrAct1BeatManager : sceneBeatManager
         {
             beatMatrix[INTRO_LINE] = 1;
             beatMatrix[OWEN_LINE] = 2;
+            beatMatrix[KIPLING_LINE] = 2;
+            if (!PlayerController.instance.hasKipling)
+                PlayerController.instance.hasKiplingAccess(true);
         }
 
         // This manager is DontDestroyOnLoad, so scene refs can be dead if we're loading another scene.
@@ -165,6 +205,28 @@ public class ZephyrAct1BeatManager : sceneBeatManager
             sentinel.gameObject.SetActive(true); // paces from its own Start; no cinematic here
 
         restoreOwenRescue();
+        restoreKiplingRescue();
+        updateAmbientRain(0f); // after the Kipling restore, which can advance his beat
+    }
+
+    // The infestation overrides this with its full rain while it is active, and returns to it when it ends.
+    private void updateAmbientRain(float fadeDuration)
+    {
+        float rain = beatMatrix[KIPLING_LINE] >= 2 ? rainAfterKipling : rainBeforeKipling;
+        LightWeatherManager.instance.setAmbientRain(rain, fadeDuration);
+    }
+
+    private void restoreKiplingRescue()
+    {
+        // Saves from before this beat line existed.
+        if (beatMatrix[KIPLING_LINE] < 2 && PlayerController.instance.hasKipling)
+            beatMatrix[KIPLING_LINE] = 2;
+
+        waveTwoRecallTimer = 0f;
+        kiplingStartTimer = kiplingReloadStartDelay;
+
+        if (beatMatrix[KIPLING_LINE] >= 2 && kipling != null)
+            kipling.gameObject.SetActive(false);
     }
 
     // End-state only: no cinematic, no dialogue launch, no storm start (the tempest flag replays the storm itself).
@@ -181,9 +243,9 @@ public class ZephyrAct1BeatManager : sceneBeatManager
             if (LocationDiscoveryManager.instance != null)
                 LocationDiscoveryManager.instance.discoverLocation(OWENS_FARM_LOCATION);
         }
-        else if (line == 1)
+        else if (owen != null)
         {
-            parkOwenAtMeetPoint(); // stable checkpoint: the player talks to him with Interact
+            owen.gameObject.SetActive(false); // not met yet: "owen help trigger" sends him in (again)
         }
     }
 
@@ -327,12 +389,164 @@ public class ZephyrAct1BeatManager : sceneBeatManager
                 PlayerController.instance.freezeChar(false);
         }
     }
+    // ---------------------------------------------------------------- Kipling rescue
+
+    private void Update()
+    {
+        // This manager is DontDestroyOnLoad: kipling is null once his scene is gone.
+        if (!LevelLoader.sceneDataReady || kipling == null || beatMatrix == null || beatMatrix.Length <= KIPLING_LINE
+            || GameEvents.current == null || PlayerController.instance == null || PlayerController.instance.isDead)
+            return;
+
+        if (beatMatrix[KIPLING_LINE] == 0)
+            updateKiplingFight();
+        else if (beatMatrix[KIPLING_LINE] == 1)
+            tryStartKiplingConversation();
+    }
+
+    private void updateKiplingFight()
+    {
+        // Out of combat isn't enough on its own: escaping, or wave 2 not having noticed the player yet, also ends combat.
+        if (GameEvents.current.enemiesInCombat > 0 || !areWolvolinsDead())
+        {
+            waveTwoRecallTimer = 0f;
+            if (GameEvents.current.enemiesInCombat == 0)
+                stowWaveTwo();
+            return;
+        }
+
+        if (isEnemyDead(kiplingBurrower) && isEnemyDead(kiplingSentinel))
+        {
+            setBeat(KIPLING_LINE, 1);
+            kiplingStartTimer = kiplingStartDelay;
+            if (!PlayerController.instance.isBleeding) // same rule as DialogueAutosaver
+                SaveManager.instance.saveSceneData();
+            return;
+        }
+
+        recallWaveTwoIfStranded();
+    }
+
+    // Dying or resting after wave 2 began revives the Wolvolins but leaves the Sentinel out beside them. Put it away
+    // until they are dead again; recallWaveTwoIfStranded brings it back. (The Burrower already went home off-map.)
+    private void stowWaveTwo()
+    {
+        if (isWaveTwoTriggerSpent() && kiplingSentinel != null && !kiplingSentinel.isDead && kiplingSentinel.gameObject.activeSelf)
+            kiplingSentinel.gameObject.SetActive(false);
+    }
+
+    // Only meaningful once wave 1 has begun: before that the trigger is inactive because it isn't armed yet.
+    private bool isWaveTwoTriggerSpent()
+    {
+        return kiplingWaveTwoTrigger != null && !kiplingWaveTwoTrigger.activeSelf;
+    }
+
+    // Escaping or dying sends the Burrower back off-map after its one-shot trigger is spent, and the river leaves
+    // the player no other way to reach Kipling. Bring wave 2 back once the player returns.
+    private void recallWaveTwoIfStranded()
+    {
+        bool playerNear = Vector2.Distance(PlayerController.instance.transform.position, kipling.transform.position) <= kiplingArenaRadius;
+        if (!isWaveTwoTriggerSpent() || !playerNear)
+        {
+            waveTwoRecallTimer = 0f;
+            return;
+        }
+
+        waveTwoRecallTimer += Time.deltaTime;
+        if (waveTwoRecallTimer < kiplingWaveTwoRecallDelay)
+            return;
+
+        waveTwoRecallTimer = 0f;
+        if (kiplingSentinel != null && !kiplingSentinel.isDead)
+        {
+            kiplingSentinel.gameObject.SetActive(true);
+            kiplingSentinel.aggro();
+        }
+        if (kiplingBurrower != null && !kiplingBurrower.isDead)
+            kiplingBurrower.aggro();
+    }
+
+    private bool areWolvolinsDead()
+    {
+        if (kiplingWolvolins == null || kiplingWolvolins.Length == 0)
+            return false;
+
+        for (int i = 0; i < kiplingWolvolins.Length; i++)
+        {
+            if (!isEnemyDead(kiplingWolvolins[i]))
+                return false;
+        }
+        return true;
+    }
+
+    private bool isEnemyDead(Enemy enemy)
+    {
+        return enemy != null && enemy.isDead;
+    }
+
+    private void tryStartKiplingConversation()
+    {
+        PlayerController player = PlayerController.instance;
+        if (player.frozen || DialogueManager.isConversationActive) // menus, cutscenes, other conversations
+            return;
+
+        kiplingStartTimer -= Time.deltaTime;
+
+        // Freezing mid-slide would leave the player running in place, so wait for the slide to finish.
+        if (kiplingStartTimer > 0f || player.isSliding || GameEvents.current.enemiesInCombat > 0
+            || introRunning || rescueRunning
+            || (CanvasMaster.instance != null && CanvasMaster.instance.isCutscenePlaying))
+            return;
+
+        kiplingStartTimer = KIPLING_RETRY_DELAY; // only matters if the conversation fails to start or ends early
+        DialogueManager.StartConversation(KIPLING_CONVERSATION, player.transform, kipling.transform);
+    }
+
+    // Dialogue scene event on the last line of "Kipling Found".
+    public void completeKiplingRescue()
+    {
+        if (beatMatrix[KIPLING_LINE] >= 2)
+            return;
+
+        // Granted now so the autosave at the end of the conversation has both; he visibly joins once it closes.
+        PlayerController.instance.hasKipling = true;
+        setBeat(KIPLING_LINE, 2);
+        updateAmbientRain(rainPickUpDuration);
+        StartCoroutine(joinKiplingAfterConversation());
+    }
+
+    private IEnumerator joinKiplingAfterConversation()
+    {
+        yield return null;
+        while (DialogueManager.isConversationActive)
+            yield return null;
+
+        if (kipling == null || PlayerController.instance == null)
+            yield break;
+
+        Vector3 start = kipling.transform.position;
+        kipling.gameObject.SetActive(false);
+        PlayerController.instance.GetComponent<KiplingController>().joinFromWorld(start);
+
+        // DialogueAutosaver skips its save while the player is bleeding, so make it up once that ends.
+        if (!PlayerController.instance.isBleeding)
+            yield break;
+
+        while (PlayerController.instance != null
+            && (PlayerController.instance.isBleeding || GameEvents.current.enemiesInCombat > 0))
+            yield return null;
+
+        if (kipling != null && PlayerController.instance != null && !PlayerController.instance.isDead)
+            SaveManager.instance.saveSceneData();
+    }
+
     // ---------------------------------------------------------------- Owen rescue
 
-    // Beat Trigger ("owen help trigger") entry point.
+    // Beat Trigger ("owen help trigger") entry point. The trigger never deactivates, so a rescue cut short by
+    // death or a reload (beat still 1) starts over the next time the player enters it.
     public void beginOwenRescue()
     {
-        if (beatMatrix[OWEN_LINE] != 0 || rescueRunning)
+        if (beatMatrix[OWEN_LINE] >= 2 || rescueRunning || PlayerController.instance.isDead)
             return;
 
         if (owen == null || owenSpawnPoint == null || owenMeetPoint == null || owenWalkTrigger == null
@@ -342,6 +556,9 @@ public class ZephyrAct1BeatManager : sceneBeatManager
             Debug.LogWarning("ZephyrAct1BeatManager: Owen rescue is missing a reference; not starting it.", this);
             return;
         }
+
+        if (owen.gameObject.activeSelf) // his run failed and he is waiting at the meet point
+            return;
 
         // Storm first: infestationBegin isn't idempotent (and a throwing listener must not leave a committed-but-unsaved beat).
         if (!EventManager.instance.isTempestActive())
@@ -459,7 +676,8 @@ public class ZephyrAct1BeatManager : sceneBeatManager
     // to the player or was talked to at the meet point.
     public void finishOwenRescue()
     {
-        if (beatMatrix[OWEN_LINE] != 1)
+        // Dying mid-conversation counts as not having met him: the rescue starts over after the respawn.
+        if (beatMatrix[OWEN_LINE] != 1 || PlayerController.instance.isDead)
             return;
 
         rescueRunning = false;
@@ -491,7 +709,19 @@ public class ZephyrAct1BeatManager : sceneBeatManager
             owen.gameObject.SetActive(false);
     }
 
-    // Teardown without committing anything: the beat stays at 1 and a reload restores the Owen-waiting checkpoint.
+    private void handlePlayerDeath()
+    {
+        // Only active during his run. Stop him so he can't reach the body and start talking during the death fade.
+        if (rescueRunning && owen != null && owenWalkTrigger != null && owenWalkTrigger.activeSelf)
+        {
+            owenWalkTrigger.SetActive(false);
+            owen.overrideStopMoving();
+        }
+
+        abortRescue();
+    }
+
+    // Teardown without committing anything: the beat stays at 1, so the trigger runs the rescue again after a reload.
     private void abortRescue()
     {
         if (!rescueRunning)
@@ -534,7 +764,7 @@ public class ZephyrAct1BeatManager : sceneBeatManager
             PlayerController.instance.freezeChar(false);
     }
 
-    // The stable "Owen is here and wants to talk" state: used by the load restore and by the run timeout.
+    // The stable "Owen is here and wants to talk" state: used when his run times out or the conversation ends early.
     private void parkOwenAtMeetPoint()
     {
         if (owen == null)

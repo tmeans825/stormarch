@@ -6,6 +6,8 @@ using DigitalRuby.RainMaker;
 
 public class LightWeatherManager : MonoBehaviour
 {
+    private const float TEMPEST_RAIN_INTENSITY = 0.4f;
+
     public RainScript2D rainScript;
     public GameObject globalLight;
     public Color lightningColor;
@@ -33,6 +35,7 @@ public class LightWeatherManager : MonoBehaviour
     // sets intensity to 0 so the plugin actually stops; we restore on exit.
     private bool rainHidden;
     private float rainIntensityBeforeHide;
+    private float ambientRainIntensity = 0f; // the scene's rain when no tempest is active; tempests end back at this
     private float activeRainTarget; // the intensity the current rain/fade is heading toward
 
     void Awake()
@@ -51,16 +54,17 @@ public class LightWeatherManager : MonoBehaviour
 
     public void beginTempestWeather()
     {
+        stopRainFade(); // an ambient fade still running would fight the tempest's
         if (rainHidden)
         {
             // Suppress only the rain visual while indoors; it'll snap in on exit. Non-rain
             // tempest effects (lightning, dimmed light) still play.
-            activeRainTarget = rainIntensityBeforeHide = 0.4f;
+            activeRainTarget = rainIntensityBeforeHide = TEMPEST_RAIN_INTENSITY;
         }
         else
         {
-            activeRainTarget = 0.4f;
-            activeRainCoroutine = StartCoroutine(fadeInRain(0.4f, 5f, 10f));
+            activeRainTarget = TEMPEST_RAIN_INTENSITY;
+            activeRainCoroutine = StartCoroutine(fadeInRain(TEMPEST_RAIN_INTENSITY, 5f, 10f));
         }
         triggerLightning();
         setGlobalLight(0.3f);
@@ -69,7 +73,42 @@ public class LightWeatherManager : MonoBehaviour
     public void endTempestWeather()
     {
         stopRain();
+        if (ambientRainIntensity > 0f)
+            setRainIntensity(ambientRainIntensity);
         setGlobalLight(originalGlobalLightIntensity);
+    }
+
+    // Sets the scene's rain outside of tempests, as a fraction of tempest rain (0-1). Not saved: the scene's beat
+    // manager sets it on every load. fadeDuration 0 applies it immediately (use that when restoring a save).
+    public void setAmbientRain(float tempestFraction, float fadeDuration = 0f)
+    {
+        ambientRainIntensity = TEMPEST_RAIN_INTENSITY * tempestFraction;
+
+        if (EventManager.instance.isTempestActive())
+        {
+            // The tempest owns the rain until it ends. On load its fade-in starts from dry, so start it from here instead.
+            if (fadeDuration <= 0f && !rainHidden && rainScript.RainIntensity < ambientRainIntensity)
+            {
+                configureRain();
+                rainScript.RainIntensity = ambientRainIntensity;
+            }
+            return;
+        }
+
+        stopRainFade();
+        if (fadeDuration > 0f)
+            activeRainCoroutine = StartCoroutine(fadeInRain(ambientRainIntensity, 0f, fadeDuration));
+        else
+            setRainIntensity(ambientRainIntensity);
+    }
+
+    private void stopRainFade()
+    {
+        if (activeRainCoroutine != null)
+        {
+            StopCoroutine(activeRainCoroutine);
+            activeRainCoroutine = null;
+        }
     }
 
     public void setCampLight()
@@ -85,11 +124,7 @@ public class LightWeatherManager : MonoBehaviour
 
     public void stopRain()
     {
-        if (activeRainCoroutine != null)
-        {
-            StopCoroutine(activeRainCoroutine);
-            activeRainCoroutine = null;
-        }
+        stopRainFade();
         activeRainTarget = 0f;
         if (rainHidden)
         {
@@ -104,11 +139,7 @@ public class LightWeatherManager : MonoBehaviour
     {
         if (rainHidden) return;
         rainHidden = true;
-        if (activeRainCoroutine != null)
-        {
-            StopCoroutine(activeRainCoroutine);
-            activeRainCoroutine = null;
-        }
+        stopRainFade();
         rainIntensityBeforeHide = activeRainTarget; // snap to intended target on exit
         rainScript.RainIntensity = 0f; // component stays enabled so RainMaker stops particles + audio
     }

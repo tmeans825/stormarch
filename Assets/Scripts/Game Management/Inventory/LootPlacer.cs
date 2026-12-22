@@ -44,6 +44,16 @@ public class LootPlacer : MonoBehaviour
     private IEnumerator mainBehavior()
     {
         yield return new WaitForSeconds(Random.Range(0.01f, 0.1f));
+
+        // Save data is applied a couple of frames after Start(). It disables placers that already
+        // spawned, but that doesn't stop this coroutine, so check after the load has happened.
+        yield return new WaitUntil(() => LevelLoader.sceneDataReady);
+        if (!enabled)
+        {
+            gameObject.SetActive(false);
+            yield break;
+        }
+
         InventoryItem item = new InventoryItem();
         bool failed = false;
         switch (itemType)
@@ -80,6 +90,9 @@ public class LootPlacer : MonoBehaviour
                 break;
             case InventoryItem.itemType.Component:
                 item = LootMaster.instance.createComponent(1);
+                break;
+            case InventoryItem.itemType.Tech:
+                item = LootMaster.instance.createTech(1);
                 break;
             default:
                 Debug.LogWarning("Invalid item type specified - an item was not spawned.");
